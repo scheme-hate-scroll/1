@@ -33,12 +33,21 @@ jobs:
             echo "should_run=false" >> $GITHUB_OUTPUT
           fi
 
+      - name: Cache Blender installation
+        if: steps.check.outputs.should_run == 'true'
+        id: blender-cache
+        uses: actions/cache@v4
+        with:
+          path: /opt/blender
+          key: blender-5.3.0-${{ runner.os }}-${{ runner.arch }}
+          restore-keys: |
+            blender-5.3.0-${{ runner.os }}-${{ runner.arch }}
+
       - name: Install Blender dependencies
         if: steps.check.outputs.should_run == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            blender \
             libegl1 \
             libgl1 \
             libglib2.0-0 \
@@ -53,7 +62,24 @@ jobs:
             libwayland-egl1 \
             libdrm2 \
             libgbm1 \
-            mesa-utils
+            mesa-utils \
+            ffmpeg
+
+      - name: Install Blender (if not cached)
+        if: steps.check.outputs.should_run == 'true' && steps.blender-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo mkdir -p /opt/blender
+          cd /tmp
+          wget -q "https://download.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz"
+          tar -xf blender-5.3.0-linux-x64.tar.xz
+          sudo mv blender-5.3.0-linux-x64/* /opt/blender/
+          sudo ln -sf /opt/blender/blender /usr/local/bin/blender
+          blender --version
+
+      - name: Verify Blender
+        if: steps.check.outputs.should_run == 'true'
+        run: |
+          blender --version
 
       - name: Calculate frame range
         if: steps.check.outputs.should_run == 'true'
@@ -90,6 +116,11 @@ jobs:
     needs: render
     runs-on: ubuntu-latest
     steps:
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
       - name: Download all chunks
         uses: actions/download-artifact@v4
         with:
