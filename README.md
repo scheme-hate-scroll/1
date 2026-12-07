@@ -1,11 +1,12 @@
-# Blender animation test
+# Orbital — a Blender animation rendered on GitHub Actions
 
-A small headless-Blender demo rendered on GitHub Actions. The scene is built
-entirely in Python (no `.blend` file to keep in sync): a beveled, spinning cube
-bounces on a ground plane with three-point lighting and AgX colour management.
+A 6-second, 60 fps, 1080p procedural short made entirely in Python: a pulsing
+sun, three planets on tilted orbits (one with a ring), orbital guide rings, a
+seeded starfield and a slow camera drift with depth of field. No `.blend` file
+to keep in sync — every chunk rebuilds the identical scene.
 
-The 120-frame clip (4 s @ 30 fps) is split into chunks that render in parallel
-matrix jobs, then stitched into a single MP4 with ffmpeg.
+The 360 frames are split into parallel matrix jobs, each rendering an MP4, then
+stitched into a single video with ffmpeg.
 
 ## Run it
 
@@ -14,7 +15,7 @@ Actions → **Render Blender Animation** → *Run workflow*:
 | Input | Meaning |
 | --- | --- |
 | `chunks` | Number of parallel render jobs (more = faster, more runner minutes) |
-| `resolution` | `1280x720` or `1920x1080` |
+| `resolution` | `1920x1080` (default) or `1280x720` for quicker previews |
 | `samples` | EEVEE render samples (higher = cleaner, slower) |
 
 When the run finishes, download the **final-animation** artifact from the run
@@ -24,8 +25,8 @@ summary.
 
 ```bash
 blender --background --factory-startup --python render_chunk.py -- \
-  --start 1 --end 120 --width 1280 --height 720 --samples 16 \
-  --output renders/animation.mp4
+  --start 1 --end 360 --width 1920 --height 1080 --samples 32 \
+  --output renders/orbital.mp4
 ```
 
 ## Files

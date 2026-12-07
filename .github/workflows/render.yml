@@ -6,19 +6,19 @@ on:
       chunks:
         description: 'Number of parallel chunks'
         required: true
-        default: '10'
+        default: '20'
         type: choice
         options: ['2', '4', '5', '8', '10', '12', '15', '20']
       resolution:
         description: 'Output resolution'
         required: true
-        default: '1280x720'
+        default: '1920x1080'
         type: choice
         options: ['1280x720', '1920x1080']
       samples:
         description: 'EEVEE render samples (higher = slower, cleaner)'
         required: true
-        default: '16'
+        default: '32'
         type: choice
         options: ['8', '16', '24', '32']
 
@@ -31,8 +31,8 @@ concurrency:
 
 env:
   BLENDER_VERSION: '5.3.0'
-  TOTAL_FRAMES: '120'
-  FPS: '30'
+  TOTAL_FRAMES: '360'
+  FPS: '60'
 
 jobs:
   prepare:
@@ -71,7 +71,7 @@ jobs:
     name: Render chunk ${{ matrix.chunk }} (frames ${{ matrix.start }}-${{ matrix.end }})
     needs: prepare
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
@@ -137,13 +137,26 @@ jobs:
           HEIGHT="${RESOLUTION#*x}"
           mkdir -p renders
           OUTPUT=$(printf 'renders/chunk_%02d.mp4' "${{ matrix.chunk }}")
-          blender --background --factory-startup --python render_chunk.py -- \
-            --start "${{ matrix.start }}" \
-            --end "${{ matrix.end }}" \
-            --width "$WIDTH" \
-            --height "$HEIGHT" \
-            --samples "$SAMPLES" \
-            --output "$OUTPUT"
+          ok=0
+          for attempt in 1 2; do
+            echo "Render attempt $attempt for $OUTPUT"
+            if blender --background --factory-startup --python render_chunk.py -- \
+              --start "${{ matrix.start }}" \
+              --end "${{ matrix.end }}" \
+              --width "$WIDTH" \
+              --height "$HEIGHT" \
+              --samples "$SAMPLES" \
+              --output "$OUTPUT"; then
+              ok=1
+              break
+            fi
+            echo "::warning::Attempt $attempt failed; retrying in 15s"
+            sleep 15
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "::error::Render failed after 2 attempts"
+            exit 1
+          fi
           ls -lh "$OUTPUT"
 
       - name: Upload chunk
