@@ -175,19 +175,19 @@ def make_sand_material():
 
     # Micro grain + wind ripples.
     noise_fine = nt.nodes.new("ShaderNodeTexNoise")
-    noise_fine.inputs["Scale"].default_value = 90.0
+    noise_fine.inputs["Scale"].default_value = 55.0
     noise_fine.inputs["Detail"].default_value = 8.0
     nt.links.new(coord, noise_fine.inputs["Vector"])
-    bump = add_bump(nt, noise_fine.outputs["Fac"], 0.28, 0.03)
+    bump = add_bump(nt, noise_fine.outputs["Fac"], 0.35, 0.05)
 
     ripple = nt.nodes.new("ShaderNodeTexWave")
     ripple.wave_type = "BANDS"
     ripple.bands_direction = "X"
-    ripple.inputs["Scale"].default_value = 0.35
-    ripple.inputs["Distortion"].default_value = 9.0
+    ripple.inputs["Scale"].default_value = 1.1
+    ripple.inputs["Distortion"].default_value = 6.0
     ripple.inputs["Detail"].default_value = 3.0
     nt.links.new(coord, ripple.inputs["Vector"])
-    add_bump(nt, ripple.outputs["Fac"], 0.16, 0.05, normal_socket=bump.outputs["Normal"])
+    add_bump(nt, ripple.outputs["Fac"], 0.35, 0.08, normal_socket=bump.outputs["Normal"])
 
     return mat
 
@@ -204,14 +204,14 @@ def make_rock_material(name="Rock"):
     strata = nt.nodes.new("ShaderNodeTexWave")
     strata.wave_type = "BANDS"
     strata.bands_direction = "Z"
-    strata.inputs["Scale"].default_value = 2.2
-    strata.inputs["Distortion"].default_value = 7.0
-    strata.inputs["Detail"].default_value = 4.0
+    strata.inputs["Scale"].default_value = 1.6
+    strata.inputs["Distortion"].default_value = 9.0
+    strata.inputs["Detail"].default_value = 6.0
     nt.links.new(mapping.outputs["Vector"], strata.inputs["Vector"])
     color = add_ramp(nt, [
-        (0.22, (0.045, 0.030, 0.022, 1.0)),
-        (0.55, (0.20, 0.125, 0.080, 1.0)),
-        (0.82, (0.34, 0.245, 0.165, 1.0)),
+        (0.22, (0.060, 0.045, 0.035, 1.0)),
+        (0.55, (0.160, 0.115, 0.080, 1.0)),
+        (0.82, (0.280, 0.210, 0.150, 1.0)),
     ])
     nt.links.new(strata.outputs["Fac"], color.inputs["Fac"])
     nt.links.new(color.outputs["Color"], bsdf.inputs["Base Color"])
@@ -220,8 +220,8 @@ def make_rock_material(name="Rock"):
     grit.inputs["Scale"].default_value = 32.0
     grit.inputs["Detail"].default_value = 9.0
     nt.links.new(coord, grit.inputs["Vector"])
-    bump = add_bump(nt, grit.outputs["Fac"], 0.45, 0.06)
-    add_bump(nt, strata.outputs["Fac"], 0.18, 0.15, normal_socket=bump.outputs["Normal"])
+    bump = add_bump(nt, grit.outputs["Fac"], 0.55, 0.06)
+    add_bump(nt, strata.outputs["Fac"], 0.10, 0.15, normal_socket=bump.outputs["Normal"])
 
     rough = nt.nodes.new("ShaderNodeMapRange")
     rough.inputs["To Min"].default_value = 0.72
@@ -342,58 +342,60 @@ def make_emission_material(name, color, strength):
 # World
 # --------------------------------------------------------------------------
 def build_world(scene):
-    world = bpy.data.worlds.new("DustBasinSky")
+    """Cool ambient fill; the visible sky is an emissive dome mesh."""
+    world = bpy.data.worlds.new("NightAmbient")
     world.use_nodes = True
     scene.world = world
     nt = world.node_tree
     nt.nodes.clear()
-
     out = nt.nodes.new("ShaderNodeOutputWorld")
     bg = nt.nodes.new("ShaderNodeBackground")
-    bg.inputs["Strength"].default_value = 0.75
+    bg.inputs["Color"].default_value = (0.030, 0.045, 0.080, 1.0)
+    bg.inputs["Strength"].default_value = 0.25
+    nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
 
-    texcoord = nt.nodes.new("ShaderNodeTexCoord")
+
+def build_sky_dome(collection):
+    """Inward-facing emissive dome with a controlled sunset gradient."""
+    mat = bpy.data.materials.new("SkyDome")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    emission = nt.nodes.new("ShaderNodeEmission")
+    emission.inputs["Strength"].default_value = 1.0
+
+    coord = add_coord(nt)
     sep = nt.nodes.new("ShaderNodeSeparateXYZ")
-    nt.links.new(texcoord.outputs["Generated"], sep.inputs["Vector"])
+    nt.links.new(coord, sep.inputs["Vector"])
+    height = nt.nodes.new("ShaderNodeMapRange")
+    height.inputs["From Min"].default_value = -2000.0
+    height.inputs["From Max"].default_value = 5000.0
+    height.clamp = True
+    nt.links.new(sep.outputs["Z"], height.inputs["Value"])
 
     sky = add_ramp(nt, [
-        (0.00, (0.010, 0.008, 0.006, 1.0)),
-        (0.46, (0.30, 0.150, 0.080, 1.0)),
-        (0.50, (0.72, 0.360, 0.170, 1.0)),
-        (0.54, (0.82, 0.450, 0.230, 1.0)),
-        (0.64, (0.30, 0.240, 0.270, 1.0)),
-        (0.80, (0.070, 0.095, 0.170, 1.0)),
-        (1.00, (0.012, 0.022, 0.055, 1.0)),
+        (0.000, (0.030, 0.022, 0.018, 1.0)),
+        (0.260, (0.250, 0.130, 0.070, 1.0)),
+        (0.285, (0.720, 0.360, 0.170, 1.0)),
+        (0.320, (0.860, 0.470, 0.240, 1.0)),
+        (0.420, (0.300, 0.250, 0.280, 1.0)),
+        (0.620, (0.080, 0.115, 0.200, 1.0)),
+        (1.000, (0.015, 0.030, 0.075, 1.0)),
     ])
-    nt.links.new(sep.outputs["Z"], sky.inputs["Fac"])
-    nt.links.new(sky.outputs["Color"], bg.inputs["Color"])
+    nt.links.new(height.outputs["Result"], sky.inputs["Fac"])
+    nt.links.new(sky.outputs["Color"], emission.inputs["Color"])
+    nt.links.new(emission.outputs["Emission"], out.inputs["Surface"])
 
-    # Soft glow toward the setting sun, aligned with the key light.
-    sun_dir = Vector((-600.0, 1500.0, 260.0)).normalized()
-    geo = nt.nodes.new("ShaderNodeNewGeometry")
-    dot = nt.nodes.new("ShaderNodeVectorMath")
-    dot.operation = "DOT_PRODUCT"
-    dot.inputs[1].default_value = sun_dir
-    nt.links.new(geo.outputs["Incoming"], dot.inputs[0])
-    positive = nt.nodes.new("ShaderNodeMath")
-    positive.operation = "MAXIMUM"
-    positive.inputs[1].default_value = 0.0
-    nt.links.new(dot.outputs["Value"], positive.inputs[0])
-    power = nt.nodes.new("ShaderNodeMath")
-    power.operation = "POWER"
-    power.inputs[1].default_value = 48.0
-    nt.links.new(positive.outputs["Value"], power.inputs[0])
-    boost = nt.nodes.new("ShaderNodeMath")
-    boost.operation = "MULTIPLY"
-    boost.inputs[1].default_value = 2.2
-    nt.links.new(power.outputs["Value"], boost.inputs[0])
-    glow = nt.nodes.new("ShaderNodeMixRGB")
-    glow.blend_type = "ADD"
-    nt.links.new(sky.outputs["Color"], glow.inputs["Color1"])
-    glow.inputs["Color2"].default_value = (1.0, 0.52, 0.22, 1.0)
-    nt.links.new(boost.outputs["Value"], glow.inputs["Fac"])
-    nt.links.new(glow.outputs["Color"], bg.inputs["Color"])
-    nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=64, ring_count=32, radius=6000.0)
+    dome = bpy.context.active_object
+    dome.name = "SkyDome"
+    dome.data.materials.append(mat)
+    smooth(dome)
+    if hasattr(dome, "visible_shadow"):
+        dome.visible_shadow = False
+    move_to(dome, collection)
+    return dome
 
 
 # --------------------------------------------------------------------------
@@ -412,7 +414,7 @@ def build_terrain(collection, sand_mat):
     dunes_tex.noise_depth = 4
     dunes = terrain.modifiers.new("Dunes", "DISPLACE")
     dunes.texture = dunes_tex
-    dunes.strength = 14.0
+    dunes.strength = 20.0
     dunes.mid_level = 0.5
     dunes.texture_coords = "GLOBAL"
 
@@ -421,7 +423,7 @@ def build_terrain(collection, sand_mat):
     ridge_tex.distance_metric = "DISTANCE"
     ridges = terrain.modifiers.new("Ridges", "DISPLACE")
     ridges.texture = ridge_tex
-    ridges.strength = 6.0
+    ridges.strength = 9.0
     ridges.mid_level = 0.5
     ridges.texture_coords = "GLOBAL"
 
@@ -430,7 +432,7 @@ def build_terrain(collection, sand_mat):
     grain_tex.noise_depth = 2
     grain = terrain.modifiers.new("Grain", "DISPLACE")
     grain.texture = grain_tex
-    grain.strength = 0.35
+    grain.strength = 0.45
     grain.mid_level = 0.5
     grain.texture_coords = "GLOBAL"
 
@@ -440,20 +442,30 @@ def build_terrain(collection, sand_mat):
 
 
 def ground_height(x, y):
+    """Height of the solid ground, skipping the sky dome and haze volume."""
     depsgraph = bpy.context.evaluated_depsgraph_get()
-    hit = bpy.context.scene.ray_cast(
-        depsgraph, Vector((x, y, 1000.0)), Vector((0.0, 0.0, -1.0)), distance=2000.0
-    )
-    if hit[0]:
-        return hit[1].z
+    origin = Vector((x, y, 1000.0))
+    down = Vector((0.0, 0.0, -1.0))
+    for _ in range(4):
+        hit = bpy.context.scene.ray_cast(depsgraph, origin, down, distance=2000.0)
+        if not hit[0]:
+            return 0.0
+        hit_object = hit[4]
+        if hit_object and hit_object.type == "MESH":
+            mat = hit_object.data.materials[0] if hit_object.data.materials else None
+            if mat is None or mat.name not in {"DustHaze", "SkyDome"}:
+                return hit[1].z
+        origin = hit[1] - Vector((0.0, 0.0, 0.05))
     return 0.0
 
 
 # --------------------------------------------------------------------------
 # Rocks
 # --------------------------------------------------------------------------
-def make_rock(name, height, seed, material):
-    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=4, radius=1.0, location=(0, 0, 0))
+def make_rock(name, height, seed, material, subdivisions=4):
+    bpy.ops.mesh.primitive_ico_sphere_add(
+        subdivisions=subdivisions, radius=1.0, location=(0, 0, 0)
+    )
     rock = bpy.context.active_object
     rock.name = name
 
@@ -512,6 +524,24 @@ def scatter_rocks(collection, rock_mat):
     return rocks
 
 
+def scatter_pebbles(collection, rock_mat):
+    """Small foreground stones so the sand rewards close inspection."""
+    rng = random.Random(RNG_SEED + 31)
+    for i in range(80):
+        x = rng.uniform(-58.0, 78.0)
+        y = rng.uniform(-88.0, -8.0)
+        height = rng.uniform(0.08, 0.45)
+        if rng.random() < 0.12:
+            height = rng.uniform(0.5, 0.8)
+        seed = rng.randint(1, 100000)
+        pebble = make_rock(f"Pebble.{i:03d}", height, seed, rock_mat, subdivisions=2)
+        z = ground_height(x, y)
+        pebble.rotation_euler[2] = rng.uniform(0.0, math.tau)
+        pebble.location = (x, y, z + height * 0.05)
+        move_to(pebble, collection)
+
+
+
 # --------------------------------------------------------------------------
 # Megastructure
 # --------------------------------------------------------------------------
@@ -520,8 +550,8 @@ def build_relay(collection, light_collection, metal_mat, glow_mat):
     center_x, center_y = 8.0, 60.0
     ground = ground_height(center_x, center_y)
     radius = 42.0
-    tube = 4.2
-    center_z = ground + 16.0
+    tube = 3.6
+    center_z = ground + 15.0
 
     bpy.ops.mesh.primitive_torus_add(
         major_radius=radius,
@@ -554,10 +584,27 @@ def build_relay(collection, light_collection, metal_mat, glow_mat):
         greeble.data.materials.append(metal_mat)
         move_to(greeble, collection)
 
+    # Large radial fins break up the silhouette.
+    for i in range(12):
+        theta = 2.0 * math.pi * i / 12.0
+        radial = Vector((math.cos(theta), 0.0, math.sin(theta)))
+        pos = Vector((center_x, center_y, center_z)) + radial * (radius + tube * 1.25)
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=pos)
+        fin = bpy.context.active_object
+        fin.name = f"RelayFin.{i:02d}"
+        fin.rotation_euler = radial.to_track_quat("Z", "Y").to_euler()
+        fin.scale = (
+            rng.uniform(1.4, 2.4),
+            rng.uniform(0.9, 1.7),
+            rng.uniform(1.0, 2.0),
+        )
+        fin.data.materials.append(metal_mat)
+        move_to(fin, collection)
+
     # Emissive inner ring.
     bpy.ops.mesh.primitive_torus_add(
         major_radius=radius - tube * 0.92,
-        minor_radius=0.16,
+        minor_radius=0.22,
         major_segments=192,
         minor_segments=8,
         location=(center_x, center_y, center_z),
@@ -580,7 +627,7 @@ def build_relay(collection, light_collection, metal_mat, glow_mat):
         bpy.ops.object.light_add(type="POINT", location=pos)
         light = bpy.context.active_object
         light.name = f"RelayLamp.{i}"
-        light.data.energy = 2600.0
+        light.data.energy = 3500.0
         light.data.color = (1.0, 0.55, 0.24)
         light.data.shadow_soft_size = 1.2
         move_to(light, light_collection)
@@ -636,41 +683,63 @@ def build_mesas(collection, mesa_mat):
     rng = random.Random(RNG_SEED + 21)
     specs = [
         # x, y, radius, height
-        (-520, 780, 150, 150),
-        (-180, 950, 210, 190),
-        (240, 880, 180, 165),
-        (560, 1050, 240, 210),
-        (-780, 1150, 260, 230),
-        (60, 1280, 300, 250),
-        (780, 1350, 320, 270),
-        (-420, 1420, 280, 240),
-        (430, 1600, 340, 300),
-        (-1000, 1500, 300, 280),
-        (1100, 1650, 360, 320),
-        (-150, 1750, 400, 340),
+        (250, 430, 60, 80),
+        (-300, 480, 75, 100),
+        (620, 560, 90, 115),
+        (-620, 700, 110, 150),
+        (120, 820, 140, 170),
+        (-160, 980, 190, 200),
+        (420, 1050, 220, 190),
+        (-520, 1120, 240, 220),
+        (760, 1250, 280, 240),
+        (40, 1350, 320, 260),
+        (-900, 1450, 300, 260),
+        (1000, 1600, 360, 300),
+        (-180, 1700, 380, 320),
     ]
 
     for i, (x, y, radius, height) in enumerate(specs):
-        bpy.ops.mesh.primitive_cone_add(
-            vertices=32,
-            radius1=1.0,
-            radius2=0.78,
+        base_z = -35.0
+        cliff_height = height * 0.68
+        seed = i * 7.3 + 3.1
+
+        # Flat-topped cliff core.
+        bpy.ops.mesh.primitive_cylinder_add(
+            vertices=48,
+            radius=1.0,
             depth=1.0,
-            location=(x, y, -30.0 + height * 0.5),
+            location=(x, y, base_z + cliff_height * 0.5),
         )
-        mesa = bpy.context.active_object
-        mesa.name = f"Mesa.{i:02d}"
-        offset = i * 4.7
+        cliff = bpy.context.active_object
+        cliff.name = f"ButteCliff.{i:02d}"
+        for vert in cliff.data.vertices:
+            angle = math.atan2(vert.co.y, vert.co.x)
+            n = noise.noise(Vector((
+                math.cos(angle) * 2.4 + seed,
+                math.sin(angle) * 2.4,
+                vert.co.z * 3.0 + seed,
+            )))
+            vert.co.x *= 1.0 + 0.16 * n
+            vert.co.y *= 1.0 + 0.16 * n
+        cliff.scale = (radius, radius * rng.uniform(0.70, 0.95), cliff_height)
+        cliff.rotation_euler = (0.0, 0.0, math.radians(rng.uniform(0, 360)))
+        cliff.data.materials.append(mesa_mat)
+        move_to(cliff, collection)
 
-        for vert in mesa.data.vertices:
-            n = noise.noise(Vector((vert.co.x * 1.7 + offset, vert.co.y * 1.7, vert.co.z * 2.1)))
-            vert.co.x *= 1.0 + 0.30 * n
-            vert.co.y *= 1.0 + 0.30 * n
-
-        mesa.scale = (radius, radius * rng.uniform(0.65, 0.95), height)
-        mesa.rotation_euler = (0.0, 0.0, math.radians(rng.uniform(0, 360)))
-        mesa.data.materials.append(mesa_mat)
-        move_to(mesa, collection)
+        # Talus apron at the base.
+        apron_height = height * 0.32
+        bpy.ops.mesh.primitive_cone_add(
+            vertices=40,
+            radius1=radius * rng.uniform(1.35, 1.55),
+            radius2=radius * 1.02,
+            depth=apron_height,
+            location=(x, y, base_z + apron_height * 0.5),
+        )
+        apron = bpy.context.active_object
+        apron.name = f"ButteApron.{i:02d}"
+        apron.rotation_euler = (0.0, 0.0, math.radians(rng.uniform(0, 360)))
+        apron.data.materials.append(mesa_mat)
+        move_to(apron, collection)
 
 
 # --------------------------------------------------------------------------
@@ -689,24 +758,24 @@ def build_volume_material():
 
     coord = add_coord(nt)
     noise_node = nt.nodes.new("ShaderNodeTexNoise")
-    noise_node.inputs["Scale"].default_value = 0.0018
+    noise_node.inputs["Scale"].default_value = 0.0025
     noise_node.inputs["Detail"].default_value = 3.0
     noise_node.inputs["Roughness"].default_value = 0.55
     nt.links.new(coord, noise_node.inputs["Vector"])
 
     variation = nt.nodes.new("ShaderNodeMapRange")
-    variation.inputs["To Min"].default_value = 0.45
-    variation.inputs["To Max"].default_value = 1.6
+    variation.inputs["To Min"].default_value = 0.50
+    variation.inputs["To Max"].default_value = 1.40
     nt.links.new(noise_node.outputs["Fac"], variation.inputs["Value"])
 
     # Height falloff: dense near the basin floor, thin higher up.
     sep = nt.nodes.new("ShaderNodeSeparateXYZ")
     nt.links.new(coord, sep.inputs["Vector"])
     height = nt.nodes.new("ShaderNodeMapRange")
-    height.inputs["From Min"].default_value = 0.45
-    height.inputs["From Max"].default_value = 0.62
+    height.inputs["From Min"].default_value = -300.0
+    height.inputs["From Max"].default_value = 500.0
     height.inputs["To Min"].default_value = 1.0
-    height.inputs["To Max"].default_value = 0.18
+    height.inputs["To Max"].default_value = 0.15
     nt.links.new(sep.outputs["Z"], height.inputs["Value"])
 
     combine = nt.nodes.new("ShaderNodeMath")
@@ -714,10 +783,38 @@ def build_volume_material():
     nt.links.new(variation.outputs["Result"], combine.inputs[0])
     nt.links.new(height.outputs["Result"], combine.inputs[1])
 
+    # Radial fade so the finite volume box leaves no visible seam.
+    x_sq = nt.nodes.new("ShaderNodeMath")
+    x_sq.operation = "POWER"
+    x_sq.inputs[1].default_value = 2.0
+    nt.links.new(sep.outputs["X"], x_sq.inputs[0])
+    y_sq = nt.nodes.new("ShaderNodeMath")
+    y_sq.operation = "POWER"
+    y_sq.inputs[1].default_value = 2.0
+    nt.links.new(sep.outputs["Y"], y_sq.inputs[0])
+    radius_sq = nt.nodes.new("ShaderNodeMath")
+    radius_sq.operation = "ADD"
+    nt.links.new(x_sq.outputs["Value"], radius_sq.inputs[0])
+    nt.links.new(y_sq.outputs["Value"], radius_sq.inputs[1])
+    radius = nt.nodes.new("ShaderNodeMath")
+    radius.operation = "SQRT"
+    nt.links.new(radius_sq.outputs["Value"], radius.inputs[0])
+    fade = nt.nodes.new("ShaderNodeMapRange")
+    fade.inputs["From Min"].default_value = 700.0
+    fade.inputs["From Max"].default_value = 1250.0
+    fade.inputs["To Min"].default_value = 1.0
+    fade.inputs["To Max"].default_value = 0.0
+    nt.links.new(radius.outputs["Value"], fade.inputs["Value"])
+
+    shaped = nt.nodes.new("ShaderNodeMath")
+    shaped.operation = "MULTIPLY"
+    nt.links.new(combine.outputs["Value"], shaped.inputs[0])
+    nt.links.new(fade.outputs["Result"], shaped.inputs[1])
+
     density = nt.nodes.new("ShaderNodeMath")
     density.operation = "MULTIPLY"
-    density.inputs[1].default_value = 0.0013
-    nt.links.new(combine.outputs["Value"], density.inputs[0])
+    density.inputs[1].default_value = 0.0007
+    nt.links.new(shaped.outputs["Value"], density.inputs[0])
     nt.links.new(density.outputs["Value"], volume.inputs["Density"])
 
     return mat
@@ -725,9 +822,11 @@ def build_volume_material():
 
 def build_atmosphere(collection):
     mat = build_volume_material()
-    bpy.ops.mesh.primitive_cube_add(size=4000, location=(0, 0, 500))
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 300))
     volume = bpy.context.active_object
     volume.name = "Atmosphere"
+    volume.scale = (2600.0, 2600.0, 1300.0)
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
     volume.data.materials.append(mat)
     move_to(volume, collection)
 
@@ -742,9 +841,9 @@ def build_lights(light_collection):
     bpy.ops.object.light_add(type="SUN", location=SUN_POS)
     sun = bpy.context.active_object
     sun.name = "KeySun"
-    sun.data.energy = 4.0
+    sun.data.energy = 5.0
     sun.data.angle = math.radians(1.2)
-    sun.data.color = (1.0, 0.66, 0.38)
+    sun.data.color = (1.0, 0.62, 0.32)
     aim_at(sun, (0, 0, 0))
     move_to(sun, light_collection)
 
@@ -753,14 +852,24 @@ def build_lights(light_collection):
     bpy.ops.object.light_add(type="AREA", location=(-70.0, -150.0, 75.0))
     fill = bpy.context.active_object
     fill.name = "SkyFill"
-    fill.data.energy = 55000.0
-    fill.data.size = 70.0
-    fill.data.color = (0.55, 0.70, 1.0)
+    fill.data.energy = 160000.0
+    fill.data.size = 90.0
+    fill.data.color = (0.50, 0.65, 1.0)
     aim_at(fill, (8.0, 60.0, 20.0))
     move_to(fill, light_collection)
 
+    # Warm bounce off the sand into the structure's underside.
+    bpy.ops.object.light_add(type="AREA", location=(18.0, -25.0, 2.0))
+    bounce = bpy.context.active_object
+    bounce.name = "SandBounce"
+    bounce.data.energy = 70000.0
+    bounce.data.size = 120.0
+    bounce.data.color = (1.0, 0.58, 0.30)
+    aim_at(bounce, (8.0, 60.0, 18.0))
+    move_to(bounce, light_collection)
+
     # Visible setting sun: emission disc + haze scattering.
-    sun_mat = make_emission_material("SunDisc", (1.0, 0.55, 0.22, 1.0), 45.0)
+    sun_mat = make_emission_material("SunDisc", (1.0, 0.55, 0.22, 1.0), 30.0)
     bpy.ops.mesh.primitive_uv_sphere_add(radius=34.0, location=SUN_POS)
     disc = bpy.context.active_object
     disc.name = "SunDisc"
@@ -772,11 +881,16 @@ def build_lights(light_collection):
 # --------------------------------------------------------------------------
 # Camera
 # --------------------------------------------------------------------------
-def build_camera(scene, focus_point, ground, collection):
+def build_camera(scene, focus_point, aim_point, ground, collection):
     bpy.ops.object.empty_add(type="PLAIN_AXES", location=focus_point)
     focus = bpy.context.active_object
     focus.name = "FocusTarget"
     move_to(focus, collection)
+
+    bpy.ops.object.empty_add(type="PLAIN_AXES", location=aim_point)
+    aim = bpy.context.active_object
+    aim.name = "AimTarget"
+    move_to(aim, collection)
 
     bpy.ops.object.camera_add(location=(0.0, -90.0, ground + 2.2))
     camera = bpy.context.active_object
@@ -786,10 +900,10 @@ def build_camera(scene, focus_point, ground, collection):
     camera.data.clip_end = 12000.0
     camera.data.dof.use_dof = True
     camera.data.dof.focus_object = focus
-    camera.data.dof.aperture_fstop = 6.3
+    camera.data.dof.aperture_fstop = 8.0
     camera.data.dof.aperture_blades = 9
 
-    aim_at(camera, focus_point)
+    aim_at(camera, aim_point)
     scene.camera = camera
     move_to(camera, collection)
     return camera
@@ -864,15 +978,17 @@ def main():
         collections[name] = coll
 
     build_world(scene)
+    build_sky_dome(collections["Environment"])
 
     sand_mat = make_sand_material()
     rock_mat = make_rock_material("RockStrata")
     metal_mat = make_metal_material()
     mesa_mat = make_mesa_material()
-    glow_mat = make_emission_material("BeaconGlow", (1.0, 0.38, 0.14, 1.0), 18.0)
+    glow_mat = make_emission_material("BeaconGlow", (1.0, 0.38, 0.14, 1.0), 22.0)
 
     build_terrain(collections["Environment"], sand_mat)
     scatter_rocks(collections["Rocks"], rock_mat)
+    scatter_pebbles(collections["Rocks"], rock_mat)
     ring_focus, ring_ground = build_relay(
         collections["Megastructure"], collections["Lights"], metal_mat, glow_mat
     )
@@ -881,8 +997,9 @@ def main():
     build_atmosphere(collections["Atmosphere"])
     build_lights(collections["Lights"])
 
+    aim_point = Vector((ring_focus.x - 14.0, ring_focus.y, ring_focus.z))
     camera_ground = ground_height(0.0, -90.0)
-    build_camera(scene, ring_focus, camera_ground, collections["Camera"])
+    build_camera(scene, ring_focus, aim_point, camera_ground, collections["Camera"])
 
     configure_cycles(scene, args)
 

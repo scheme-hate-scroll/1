@@ -1,36 +1,48 @@
-# Orbital — a Blender animation rendered on GitHub Actions
+# Blender renders on GitHub Actions
 
-A 6-second, 60 fps, 1080p procedural short made entirely in Python: a pulsing
-sun, three planets on tilted orbits (one with a ring), orbital guide rings, a
-seeded starfield and a slow camera drift with depth of field. No `.blend` file
-to keep in sync — every chunk rebuilds the identical scene.
+Two procedural projects, no `.blend` files to keep in sync:
 
-The 360 frames are split into parallel matrix jobs, each rendering an MP4, then
-stitched into a single video with ffmpeg.
+## RELAY 07 — cinematic still
 
-## Run it
+`cinematic_scene.py` builds a photoreal backlit desert basin: layered displaced
+terrain, a half-buried alien relay ring with oxidized metal, panel seams and
+greebles, emissive beacons, distant mesas dissolving into volumetric haze, and
+Cycles/AgX lighting with OIDN denoising. It saves a `.blend` and renders a
+2.39:1 still.
 
-Actions → **Render Blender Animation** → *Run workflow*:
+Run **Actions → Cinematic Still → Run workflow** with the desired width, height
+and sample count. The `relay07-*` artifact contains:
 
-| Input | Meaning |
-| --- | --- |
-| `chunks` | Number of parallel render jobs (more = faster, more runner minutes) |
-| `resolution` | `1920x1080` (default) or `1280x720` for quicker previews |
-| `samples` | EEVEE render samples (higher = cleaner, slower) |
+- `relay07.png` — the rendered still
+- `relay07.blend` — the finished project
+- `render.log` — full Blender output
 
-When the run finishes, download the **final-animation** artifact from the run
-summary.
+Local:
 
-## Run locally
+```bash
+# full render
+blender --background --factory-startup --python cinematic_scene.py -- \
+  --width 1920 --height 804 --samples 96 \
+  --output output/relay07.png --blend output/relay07.blend
+
+# build and save the project only
+blender --background --factory-startup --python cinematic_scene.py -- --build-only
+```
+
+## Orbital — 6 s animation
+
+`render_chunk.py` builds a small solar system (pulsing sun, ringed planet,
+orbits, starfield, drifting camera) and renders a frame range. The workflow
+splits the 360 frames at 60 fps into parallel chunks and stitches the final
+video.
+
+Run **Actions → Render Blender Animation → Run workflow** (chunks, resolution,
+samples). Download the **final-animation** artifact.
+
+Local:
 
 ```bash
 blender --background --factory-startup --python render_chunk.py -- \
   --start 1 --end 360 --width 1920 --height 1080 --samples 32 \
   --output renders/orbital.mp4
 ```
-
-## Files
-
-- `render_chunk.py` — builds the scene and renders a frame range to an MP4.
-- `.github/workflows/render.yml` — plans chunks, renders them in parallel,
-  stitches and uploads the final video.
