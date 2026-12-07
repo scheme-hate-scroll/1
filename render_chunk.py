@@ -160,11 +160,11 @@ def build_scene(args: argparse.Namespace) -> None:
     aim_at(rim, (0, 0, 1.4))
 
     # ---------------------------------------------------------------- camera
-    bpy.ops.object.camera_add(location=(7.0, -7.0, 5.5))
+    bpy.ops.object.camera_add(location=(8.0, -8.0, 6.0))
     camera = bpy.context.active_object
     camera.name = "Camera"
-    camera.data.lens = 55.0
-    aim_at(camera, (0, 0, 1.1))
+    camera.data.lens = 52.0
+    aim_at(camera, (0, 0, 1.6))
     scene.camera = camera
 
     # ------------------------------------------------------------- animation
@@ -184,11 +184,11 @@ def build_scene(args: argparse.Namespace) -> None:
     cube.location = (0, 0, REST_Z)
     keyframe(cube, "location", 1)
     for frame, height in [
-        (20, 2.2),
+        (20, 1.5),
         (40, 0.0),
-        (55, 1.4),
+        (55, 1.0),
         (70, 0.0),
-        (82, 0.8),
+        (82, 0.55),
         (94, 0.0),
         (TOTAL_FRAMES, 0.0),
     ]:
