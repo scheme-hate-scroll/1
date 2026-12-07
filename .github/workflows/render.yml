@@ -19,7 +19,6 @@ jobs:
       fail-fast: false
       matrix:
         chunk: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
-        # Filter chunks based on input
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -34,11 +33,27 @@ jobs:
             echo "should_run=false" >> $GITHUB_OUTPUT
           fi
 
-      - name: Install Blender
+      - name: Install Blender dependencies
         if: steps.check.outputs.should_run == 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y blender
+          sudo apt-get install -y \
+            blender \
+            libegl1 \
+            libgl1 \
+            libglib2.0-0 \
+            libx11-6 \
+            libxrender1 \
+            libxfixes3 \
+            libxi6 \
+            libxcb1 \
+            libxkbcommon0 \
+            libwayland-client0 \
+            libwayland-cursor0 \
+            libwayland-egl1 \
+            libdrm2 \
+            libgbm1 \
+            mesa-utils
 
       - name: Calculate frame range
         if: steps.check.outputs.should_run == 'true'
