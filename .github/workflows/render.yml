@@ -1,0 +1,92 @@
+name: Render Blender Animation
+
+on:
+  workflow_dispatch:
+    inputs:
+      chunks:
+        description: 'Number of parallel chunks (max 20)'
+        required: true
+        default: '10'
+        type: choice
+        options: ['2', '4', '5', '8', '10', '12', '15', '20']
+
+jobs:
+  render:
+    name: Render Chunk ${{ matrix.chunk }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: ${{ fromJson(format('[{0}]', join(range(1, github.event.inputs.chunks | int + 1), ','))) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Blender
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y blender
+
+      - name: Calculate frame range
+        id: frames
+        run: |
+          TOTAL_FRAMES=120
+          CHUNKS=${{ github.event.inputs.chunks }}
+          CHUNK=${{ matrix.chunk }}
+          FRAMES_PER_CHUNK=$(( (TOTAL_FRAMES + CHUNKS - 1) / CHUNKS ))
+          START=$(( (CHUNK - 1) * FRAMES_PER_CHUNK + 1 ))
+          END=$(( CHUNK * FRAMES_PER_CHUNK ))
+          if [ $END -gt $TOTAL_FRAMES ]; then
+            END=$TOTAL_FRAMES
+          fi
+          echo "start=$START" >> $GITHUB_OUTPUT
+          echo "end=$END" >> $GITHUB_OUTPUT
+          echo "Rendering frames $START to $END"
+
+      - name: Render animation chunk
+        run: |
+          blender --background --python render_chunk.py -- ${{ steps.frames.outputs.start }} ${{ steps.frames.outputs.end }}
+
+      - name: Upload chunk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunk-${{ matrix.chunk }}
+          path: /tmp/animation_chunk_*.mp4
+          retention-days: 1
+
+  stitch:
+    name: Stitch Chunks
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all chunks
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/chunks
+          pattern: chunk-*
+          merge-multiple: false
+
+      - name: List downloaded files
+        run: |
+          find /tmp/chunks -name "*.mp4" | sort
+
+      - name: Create concat file
+        run: |
+          cd /tmp/chunks
+          for f in chunk-*/animation_chunk_*.mp4; do
+            echo "file '$f'" >> concat.txt
+          done
+          cat concat.txt
+
+      - name: Stitch video with ffmpeg
+        run: |
+          cd /tmp/chunks
+          ffmpeg -f concat -safe 0 -i concat.txt -c copy /tmp/final_animation.mp4
+
+      - name: Upload final video
+        uses: actions/upload-artifact@v4
+        with:
+          name: final-animation
+          path: /tmp/final_animation.mp4
+          retention-days: 7
