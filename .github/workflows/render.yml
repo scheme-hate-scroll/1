@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       chunks:
-        description: 'Number of parallel chunks (max 20)'
+        description: 'Number of parallel chunks (2, 4, 5, 8, 10, 12, 15, 20)'
         required: true
         default: '10'
         type: choice
@@ -12,23 +12,36 @@ on:
 
 jobs:
   render:
-    name: Render Chunk ${{ matrix.chunk }}
+    name: Render Chunk
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        chunk: ${{ fromJson(format('[{0}]', join(range(1, github.event.inputs.chunks | int + 1), ','))) }}
+        chunk: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+        # Filter chunks based on input
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Check if chunk should run
+        id: check
+        run: |
+          CHUNKS=${{ github.event.inputs.chunks }}
+          if [ ${{ matrix.chunk }} -le $CHUNKS ]; then
+            echo "should_run=true" >> $GITHUB_OUTPUT
+          else
+            echo "should_run=false" >> $GITHUB_OUTPUT
+          fi
+
       - name: Install Blender
+        if: steps.check.outputs.should_run == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y blender
 
       - name: Calculate frame range
+        if: steps.check.outputs.should_run == 'true'
         id: frames
         run: |
           TOTAL_FRAMES=120
@@ -45,10 +58,12 @@ jobs:
           echo "Rendering frames $START to $END"
 
       - name: Render animation chunk
+        if: steps.check.outputs.should_run == 'true'
         run: |
           blender --background --python render_chunk.py -- ${{ steps.frames.outputs.start }} ${{ steps.frames.outputs.end }}
 
       - name: Upload chunk artifact
+        if: steps.check.outputs.should_run == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: chunk-${{ matrix.chunk }}
