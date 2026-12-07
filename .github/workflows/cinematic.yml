@@ -1,0 +1,104 @@
+name: Cinematic Still
+
+on:
+  workflow_dispatch:
+    inputs:
+      width:
+        description: 'Width in pixels'
+        required: true
+        default: '1920'
+      height:
+        description: 'Height in pixels (2.39:1 -> 804 for 1920)'
+        required: true
+        default: '804'
+      samples:
+        description: 'Cycles samples'
+        required: true
+        default: '96'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cinematic-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  BLENDER_VERSION: '5.3.0'
+
+jobs:
+  render:
+    name: Build and render RELAY 07
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Restore Blender from cache
+        id: blender-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/blender
+          key: blender-${{ env.BLENDER_VERSION }}-${{ runner.os }}-${{ runner.arch }}-v2
+
+      - name: Install Blender runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 \
+            libgl1 \
+            libglib2.0-0 \
+            libx11-6 \
+            libxrender1 \
+            libxfixes3 \
+            libxi6 \
+            libxcb1 \
+            libxkbcommon0 \
+            libwayland-client0 \
+            libwayland-cursor0 \
+            libwayland-egl1 \
+            libdrm2 \
+            libgbm1 \
+            libsm6 \
+            libice6 \
+            libxxf86vm1 \
+            xz-utils \
+            mesa-utils
+
+      - name: Install Blender (cache miss)
+        if: steps.blender-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          series="${BLENDER_VERSION%.*}"
+          mkdir -p "$HOME/blender"
+          curl -fsSL -o /tmp/blender.tar.xz \
+            "https://download.blender.org/release/Blender${series}/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          tar -xJf /tmp/blender.tar.xz -C /tmp
+          cp -a "/tmp/blender-${BLENDER_VERSION}-linux-x64/." "$HOME/blender/"
+          rm -f /tmp/blender.tar.xz
+
+      - name: Verify Blender
+        run: |
+          echo "$HOME/blender" >> "$GITHUB_PATH"
+          "$HOME/blender/blender" --version | head -n 3
+
+      - name: Build and render
+        run: |
+          set -o pipefail
+          mkdir -p output
+          blender --background --factory-startup --python cinematic_scene.py -- \
+            --width "${{ inputs.width }}" \
+            --height "${{ inputs.height }}" \
+            --samples "${{ inputs.samples }}" \
+            --output output/relay07.png \
+            --blend output/relay07.blend 2>&1 | tee output/render.log
+
+      - name: Upload still, project and log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: relay07-${{ inputs.width }}x${{ inputs.height }}-${{ inputs.samples }}spp
+          path: output/
+          if-no-files-found: warn
+          retention-days: 14
