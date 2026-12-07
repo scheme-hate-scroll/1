@@ -1,132 +1,270 @@
-import bpy
+"""Render a chunk of the demo animation with Blender (headless).
+
+Usage:
+    blender --background --factory-startup --python render_chunk.py -- \
+        --start 1 --end 12 --output renders/chunk_01.mp4 \
+        [--width 1280] [--height 720] [--samples 16]
+
+The scene is rebuilt from scratch on every run so chunks are deterministic
+and can be rendered in parallel on different machines.
+"""
+
+import argparse
 import math
+import os
 import sys
-from bpy_extras.anim_utils import action_get_channelbag_for_slot
 
-# Parse frame range from command line
-argv = sys.argv
-if "--" in argv:
-    argv = argv[argv.index("--") + 1:]
-else:
-    argv = []
+import bpy
+from mathutils import Vector
 
-if len(argv) >= 2:
-    frame_start = int(argv[0])
-    frame_end = int(argv[1])
-else:
-    frame_start = 1
-    frame_end = 120
+TOTAL_FRAMES = 120
+FPS = 30
 
-print(f"Rendering frames {frame_start} to {frame_end}")
+# Cube rests with its bottom on the ground plane (plane at z=0).
+REST_Z = 1.0
 
-# Clear existing scene
-bpy.ops.object.select_all(action='SELECT')
-bpy.ops.object.delete()
 
-# Create a cube
-bpy.ops.mesh.primitive_cube_add(size=2, location=(0, 0, 0))
-cube = bpy.context.active_object
-cube.name = "AnimatedCube"
+def parse_args() -> argparse.Namespace:
+    argv = sys.argv
+    if "--" in argv:
+        argv = argv[argv.index("--") + 1:]
+    else:
+        argv = []
 
-# Create a material with color
-mat = bpy.data.materials.new(name="CubeMaterial")
-mat.use_nodes = True
-nodes = mat.node_tree.nodes
-bsdf = nodes.get("Principled BSDF")
-bsdf.inputs["Base Color"].default_value = (0.2, 0.6, 1.0, 1.0)  # Blue
-bsdf.inputs["Roughness"].default_value = 0.3
-bsdf.inputs["Metallic"].default_value = 0.0
-cube.data.materials.append(mat)
+    parser = argparse.ArgumentParser(description="Render an animation chunk")
+    parser.add_argument("--start", type=int, default=1, help="First frame")
+    parser.add_argument("--end", type=int, default=TOTAL_FRAMES, help="Last frame")
+    parser.add_argument("--output", default="/tmp/animation.mp4", help="Output video path")
+    parser.add_argument("--width", type=int, default=1280)
+    parser.add_argument("--height", type=int, default=720)
+    parser.add_argument("--samples", type=int, default=16, help="EEVEE render samples")
+    args = parser.parse_args(argv)
 
-# Create a plane for ground
-bpy.ops.mesh.primitive_plane_add(size=20, location=(0, 0, -1))
-plane = bpy.context.active_object
-plane.name = "Ground"
-ground_mat = bpy.data.materials.new(name="GroundMaterial")
-ground_mat.use_nodes = True
-g_nodes = ground_mat.node_tree.nodes
-g_bsdf = g_nodes.get("Principled BSDF")
-g_bsdf.inputs["Base Color"].default_value = (0.1, 0.1, 0.1, 1.0)  # Dark gray
-g_bsdf.inputs["Roughness"].default_value = 0.8
-plane.data.materials.append(ground_mat)
+    if args.start < 1 or args.end < args.start:
+        parser.error(f"invalid frame range {args.start}-{args.end}")
+    return args
 
-# Add camera
-bpy.ops.object.camera_add(location=(7, -7, 5))
-camera = bpy.context.active_object
-camera.rotation_euler = (math.radians(60), 0, math.radians(45))
-bpy.context.scene.camera = camera
 
-# Add lighting - Sun
-bpy.ops.object.light_add(type='SUN', location=(0, 0, 10))
-sun = bpy.context.active_object
-sun.data.energy = 3.0
+def aim_at(obj: bpy.types.Object, target) -> None:
+    """Point an object's -Z axis at a world-space target."""
+    direction = Vector(target) - obj.location
+    obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
 
-# Add area light for fill
-bpy.ops.object.light_add(type='AREA', location=(5, 5, 5))
-area = bpy.context.active_object
-area.data.energy = 50.0
-area.data.size = 3.0
 
-# Animation settings
-scene = bpy.context.scene
-scene.frame_start = 1
-scene.frame_end = 120
-scene.render.fps = 30
+def set_bsdf_input(bsdf, name: str, value) -> None:
+    """Set a Principled BSDF input if it exists (names change between versions)."""
+    socket = bsdf.inputs.get(name)
+    if socket is not None:
+        socket.default_value = value
 
-# Animate cube rotation
-cube.rotation_mode = 'XYZ'
 
-# Insert keyframes - rotation
-cube.keyframe_insert(data_path="rotation_euler", frame=1)
-cube.rotation_euler = (0, 0, math.radians(360))
-cube.keyframe_insert(data_path="rotation_euler", frame=120)
+def make_material(name, base_color, roughness=0.4, metallic=0.0):
+    mat = bpy.data.materials.new(name=name)
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    if bsdf is not None:
+        set_bsdf_input(bsdf, "Base Color", base_color)
+        set_bsdf_input(bsdf, "Roughness", roughness)
+        set_bsdf_input(bsdf, "Metallic", metallic)
+    return mat
 
-# Insert keyframes - location (bounce)
-cube.keyframe_insert(data_path="location", frame=1)
-cube.location = (0, 0, 2)
-cube.keyframe_insert(data_path="location", frame=30)
-cube.location = (0, 0, 0)
-cube.keyframe_insert(data_path="location", frame=60)
-cube.location = (0, 0, 1.5)
-cube.keyframe_insert(data_path="location", frame=90)
-cube.location = (0, 0, 0)
-cube.keyframe_insert(data_path="location", frame=120)
 
-# Set interpolation for all fcurves using new API
-action = cube.animation_data.action
-if action:
-    for slot in action.slots:
-        cb = action_get_channelbag_for_slot(action, slot)
-        if cb:
-            for fc in cb.fcurves:
-                for kf in fc.keyframe_points:
-                    if fc.data_path == "rotation_euler":
-                        kf.interpolation = 'LINEAR'
-                    else:
-                        kf.interpolation = 'BEZIER'
+def keyframe(obj, data_path: str, frame: int, interp: str = "BEZIER") -> None:
+    obj.keyframe_insert(data_path=data_path, frame=frame)
+    action = obj.animation_data.action if obj.animation_data else None
+    if action is None:
+        return
+    for fc in iter_fcurves(action):
+        if fc.data_path != data_path:
+            continue
+        for kf in fc.keyframe_points:
+            if abs(kf.co.x - frame) < 0.5:
+                kf.interpolation = interp
 
-# Render settings - set media_type FIRST
-scene.render.image_settings.media_type = 'VIDEO'
-scene.render.image_settings.file_format = 'FFMPEG'
 
-scene.render.engine = 'BLENDER_EEVEE'
-scene.render.resolution_x = 1280
-scene.render.resolution_y = 720
-scene.render.filepath = f"/tmp/animation_chunk_{frame_start:03d}_{frame_end:03d}.mp4"
-scene.render.image_settings.color_mode = 'RGB'
-scene.render.ffmpeg.format = 'MPEG4'
-scene.render.ffmpeg.codec = 'H264'
-scene.render.ffmpeg.constant_rate_factor = 'HIGH'
-scene.render.ffmpeg.ffmpeg_preset = 'GOOD'
+def iter_fcurves(action):
+    """Support both legacy actions and Blender 4.4+ slotted actions."""
+    try:
+        from bpy_extras.anim_utils import action_get_channelbag_for_slot
 
-# Eevee settings for faster render
-scene.eevee.taa_render_samples = 16
-scene.eevee.use_raytracing = True
+        curves = []
+        for slot in action.slots:
+            channelbag = action_get_channelbag_for_slot(action, slot)
+            if channelbag is not None:
+                curves.extend(channelbag.fcurves)
+        if curves:
+            return curves
+    except Exception:
+        pass
+    return list(getattr(action, "fcurves", []))
 
-# Set frame range for this chunk
-scene.frame_start = frame_start
-scene.frame_end = frame_end
 
-print(f"Starting render for frames {frame_start}-{frame_end}...")
-bpy.ops.render.render(animation=True)
-print(f"Chunk {frame_start}-{frame_end} complete!")
+def build_scene(args: argparse.Namespace) -> None:
+    # Start from a completely empty file: no default cube/camera/light/world.
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+
+    # ---------------------------------------------------------------- world
+    world = bpy.data.worlds.new("World")
+    world.use_nodes = True
+    scene.world = world
+    background = world.node_tree.nodes.get("Background")
+    if background is not None:
+        background.inputs["Color"].default_value = (0.015, 0.02, 0.035, 1.0)
+        background.inputs["Strength"].default_value = 0.8
+
+    # --------------------------------------------------------------- ground
+    bpy.ops.mesh.primitive_plane_add(size=60, location=(0, 0, 0))
+    ground = bpy.context.active_object
+    ground.name = "Ground"
+    ground.data.materials.append(
+        make_material("GroundMaterial", (0.035, 0.04, 0.05, 1.0), roughness=0.65)
+    )
+
+    # ----------------------------------------------------------------- cube
+    bpy.ops.mesh.primitive_cube_add(size=2, location=(0, 0, REST_Z))
+    cube = bpy.context.active_object
+    cube.name = "AnimatedCube"
+    cube.data.materials.append(
+        make_material("CubeMaterial", (0.02, 0.35, 1.0, 1.0), roughness=0.22, metallic=0.15)
+    )
+
+    bevel = cube.modifiers.new(name="Bevel", type="BEVEL")
+    bevel.width = 0.07
+    bevel.segments = 4
+    bevel.limit_method = "ANGLE"
+    bevel.use_clamp_overlap = True
+
+    # ---------------------------------------------------------------- lights
+    bpy.ops.object.light_add(type="SUN", location=(4, -4, 9))
+    sun = bpy.context.active_object
+    sun.name = "Sun"
+    sun.data.energy = 2.5
+    sun.data.angle = math.radians(6)
+    aim_at(sun, (0, 0, 1))
+
+    bpy.ops.object.light_add(type="AREA", location=(4.5, -5.0, 6.0))
+    key = bpy.context.active_object
+    key.name = "KeyLight"
+    key.data.energy = 900.0
+    key.data.size = 5.0
+    key.data.color = (1.0, 0.95, 0.88)
+    aim_at(key, (0, 0, 1))
+
+    bpy.ops.object.light_add(type="AREA", location=(-5.0, 4.0, 4.0))
+    rim = bpy.context.active_object
+    rim.name = "RimLight"
+    rim.data.energy = 700.0
+    rim.data.size = 4.0
+    rim.data.color = (0.55, 0.75, 1.0)
+    aim_at(rim, (0, 0, 1.4))
+
+    # ---------------------------------------------------------------- camera
+    bpy.ops.object.camera_add(location=(7.0, -7.0, 5.5))
+    camera = bpy.context.active_object
+    camera.name = "Camera"
+    camera.data.lens = 55.0
+    aim_at(camera, (0, 0, 1.1))
+    scene.camera = camera
+
+    # ------------------------------------------------------------- animation
+    scene.render.fps = FPS
+    scene.render.fps_base = 1.0
+    scene.frame_start = 1
+    scene.frame_end = TOTAL_FRAMES
+
+    # Continuous spin over the whole clip (linear => constant speed).
+    cube.rotation_mode = "XYZ"
+    cube.rotation_euler = (0.0, 0.0, 0.0)
+    keyframe(cube, "rotation_euler", 1, "LINEAR")
+    cube.rotation_euler = (0.0, 0.0, math.radians(360))
+    keyframe(cube, "rotation_euler", TOTAL_FRAMES, "LINEAR")
+
+    # Bounce: (frame, height above rest position).
+    cube.location = (0, 0, REST_Z)
+    keyframe(cube, "location", 1)
+    for frame, height in [
+        (20, 2.2),
+        (40, 0.0),
+        (55, 1.4),
+        (70, 0.0),
+        (82, 0.8),
+        (94, 0.0),
+        (TOTAL_FRAMES, 0.0),
+    ]:
+        cube.location = (0, 0, REST_Z + height)
+        keyframe(cube, "location", frame)
+
+    # Squash and stretch on each landing.
+    cube.scale = (1.0, 1.0, 1.0)
+    keyframe(cube, "scale", 1)
+    for impact in (40, 70, 94):
+        cube.scale = (1.06, 1.06, 0.90)
+        keyframe(cube, "scale", impact)
+        cube.scale = (1.0, 1.0, 1.0)
+        keyframe(cube, "scale", impact + 4)
+    cube.scale = (1.0, 1.0, 1.0)
+    keyframe(cube, "scale", TOTAL_FRAMES)
+
+    # ------------------------------------------------------------- rendering
+    scene.render.engine = "BLENDER_EEVEE"
+    scene.render.resolution_x = args.width
+    scene.render.resolution_y = args.height
+    scene.render.resolution_percentage = 100
+    scene.render.film_transparent = False
+    scene.render.use_motion_blur = False
+
+    try:
+        scene.eevee.taa_render_samples = args.samples
+        scene.eevee.use_raytracing = True
+        scene.eevee.use_shadows = True
+    except AttributeError:
+        pass
+
+    # Filmic/AgX colour management keeps highlights from clipping.
+    try:
+        scene.view_settings.view_transform = "AgX"
+    except TypeError:
+        pass
+    for look in ("AgX - Punchy", "AgX - Medium High Contrast"):
+        try:
+            scene.view_settings.look = look
+            break
+        except TypeError:
+            continue
+
+    # Blender 5.x needs media_type=VIDEO before FFMPEG; older versions don't
+    # have the property at all.
+    if hasattr(scene.render.image_settings, "media_type"):
+        scene.render.image_settings.media_type = "VIDEO"
+    scene.render.image_settings.file_format = "FFMPEG"
+    scene.render.image_settings.color_mode = "RGB"
+
+    ffmpeg = scene.render.ffmpeg
+    ffmpeg.format = "MPEG4"
+    ffmpeg.codec = "H264"
+    ffmpeg.constant_rate_factor = "HIGH"
+    ffmpeg.ffmpeg_preset = "GOOD"
+    try:
+        ffmpeg.audio_codec = "NONE"
+    except TypeError:
+        pass
+
+    scene.render.filepath = os.path.abspath(args.output)
+    os.makedirs(os.path.dirname(scene.render.filepath), exist_ok=True)
+
+    scene.frame_start = args.start
+    scene.frame_end = args.end
+
+
+def main() -> None:
+    args = parse_args()
+    print(f"Rendering frames {args.start}-{args.end} -> {args.output}")
+    build_scene(args)
+    print(f"Starting render ({args.width}x{args.height}, {args.samples} samples)...")
+    bpy.ops.render.render(animation=True)
+    print(f"Chunk {args.start}-{args.end} complete: {args.output}")
+
+
+if __name__ == "__main__":
+    main()

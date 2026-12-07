@@ -4,50 +4,92 @@ on:
   workflow_dispatch:
     inputs:
       chunks:
-        description: 'Number of parallel chunks (2, 4, 5, 8, 10, 12, 15, 20)'
+        description: 'Number of parallel chunks'
         required: true
         default: '10'
         type: choice
         options: ['2', '4', '5', '8', '10', '12', '15', '20']
+      resolution:
+        description: 'Output resolution'
+        required: true
+        default: '1280x720'
+        type: choice
+        options: ['1280x720', '1920x1080']
+      samples:
+        description: 'EEVEE render samples (higher = slower, cleaner)'
+        required: true
+        default: '16'
+        type: choice
+        options: ['8', '16', '24', '32']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  BLENDER_VERSION: '5.3.0'
+  TOTAL_FRAMES: '120'
+  FPS: '30'
 
 jobs:
-  render:
-    name: Render Chunk
+  prepare:
+    name: Prepare render plan
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - name: Build chunk matrix
+        id: plan
+        env:
+          CHUNKS: ${{ inputs.chunks }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+
+          total = int(os.environ["TOTAL_FRAMES"])
+          chunks = int(os.environ["CHUNKS"])
+          include = []
+          for i in range(1, chunks + 1):
+              # Integer arithmetic keeps every frame covered exactly once.
+              start = (i - 1) * total // chunks + 1
+              end = i * total // chunks
+              include.append({
+                  "chunk": i,
+                  "name": f"chunk-{i:02d}",
+                  "start": start,
+                  "end": end,
+              })
+          print(f"matrix={json.dumps({'include': include})}")
+          print(f"count={chunks}")
+          PY
+
+  render:
+    name: Render chunk ${{ matrix.chunk }} (frames ${{ matrix.start }}-${{ matrix.end }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
-      matrix:
-        chunk: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Check if chunk should run
-        id: check
-        run: |
-          CHUNKS=${{ github.event.inputs.chunks }}
-          if [ ${{ matrix.chunk }} -le $CHUNKS ]; then
-            echo "should_run=true" >> $GITHUB_OUTPUT
-          else
-            echo "should_run=false" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Cache Blender installation
-        if: steps.check.outputs.should_run == 'true'
+      - name: Restore Blender from cache
         id: blender-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
-          path: /opt/blender
-          key: blender-5.3.0-${{ runner.os }}-${{ runner.arch }}
-          restore-keys: |
-            blender-5.3.0-${{ runner.os }}-${{ runner.arch }}
+          path: ~/blender
+          key: blender-${{ env.BLENDER_VERSION }}-${{ runner.os }}-${{ runner.arch }}-v2
 
-      - name: Install Blender dependencies
-        if: steps.check.outputs.should_run == 'true'
+      - name: Install Blender runtime dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
+          sudo apt-get install -y --no-install-recommends \
             libegl1 \
             libgl1 \
             libglib2.0-0 \
@@ -62,92 +104,104 @@ jobs:
             libwayland-egl1 \
             libdrm2 \
             libgbm1 \
-            mesa-utils \
-            ffmpeg
+            libsm6 \
+            libice6 \
+            libxxf86vm1 \
+            xz-utils \
+            mesa-utils
 
-      - name: Install Blender (if not cached)
-        if: steps.check.outputs.should_run == 'true' && steps.blender-cache.outputs.cache-hit != 'true'
+      - name: Install Blender (cache miss)
+        if: steps.blender-cache.outputs.cache-hit != 'true'
         run: |
-          sudo mkdir -p /opt/blender
-          cd /tmp
-          wget -q "https://download.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz"
-          tar -xf blender-5.3.0-linux-x64.tar.xz
-          sudo mv blender-5.3.0-linux-x64/* /opt/blender/
-          sudo ln -sf /opt/blender/blender /usr/local/bin/blender
-          blender --version
+          set -euo pipefail
+          series="${BLENDER_VERSION%.*}"
+          mkdir -p "$HOME/blender"
+          curl -fsSL -o /tmp/blender.tar.xz \
+            "https://download.blender.org/release/Blender${series}/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          tar -xJf /tmp/blender.tar.xz -C /tmp
+          cp -a "/tmp/blender-${BLENDER_VERSION}-linux-x64/." "$HOME/blender/"
+          rm -f /tmp/blender.tar.xz
 
       - name: Verify Blender
-        if: steps.check.outputs.should_run == 'true'
         run: |
-          blender --version
+          echo "$HOME/blender" >> "$GITHUB_PATH"
+          "$HOME/blender/blender" --version | head -n 3
 
-      - name: Calculate frame range
-        if: steps.check.outputs.should_run == 'true'
-        id: frames
+      - name: Render chunk
+        env:
+          RESOLUTION: ${{ inputs.resolution }}
+          SAMPLES: ${{ inputs.samples }}
         run: |
-          TOTAL_FRAMES=120
-          CHUNKS=${{ github.event.inputs.chunks }}
-          CHUNK=${{ matrix.chunk }}
-          FRAMES_PER_CHUNK=$(( (TOTAL_FRAMES + CHUNKS - 1) / CHUNKS ))
-          START=$(( (CHUNK - 1) * FRAMES_PER_CHUNK + 1 ))
-          END=$(( CHUNK * FRAMES_PER_CHUNK ))
-          if [ $END -gt $TOTAL_FRAMES ]; then
-            END=$TOTAL_FRAMES
-          fi
-          echo "start=$START" >> $GITHUB_OUTPUT
-          echo "end=$END" >> $GITHUB_OUTPUT
-          echo "Rendering frames $START to $END"
+          set -euo pipefail
+          WIDTH="${RESOLUTION%x*}"
+          HEIGHT="${RESOLUTION#*x}"
+          mkdir -p renders
+          OUTPUT=$(printf 'renders/chunk_%02d.mp4' "${{ matrix.chunk }}")
+          blender --background --factory-startup --python render_chunk.py -- \
+            --start "${{ matrix.start }}" \
+            --end "${{ matrix.end }}" \
+            --width "$WIDTH" \
+            --height "$HEIGHT" \
+            --samples "$SAMPLES" \
+            --output "$OUTPUT"
+          ls -lh "$OUTPUT"
 
-      - name: Render animation chunk
-        if: steps.check.outputs.should_run == 'true'
-        run: |
-          blender --background --python render_chunk.py -- ${{ steps.frames.outputs.start }} ${{ steps.frames.outputs.end }}
-
-      - name: Upload chunk artifact
-        if: steps.check.outputs.should_run == 'true'
-        uses: actions/upload-artifact@v4
+      - name: Upload chunk
+        uses: actions/upload-artifact@v7
         with:
-          name: chunk-${{ matrix.chunk }}
-          path: /tmp/animation_chunk_*.mp4
+          name: ${{ matrix.name }}
+          path: renders/chunk_*.mp4
+          if-no-files-found: error
           retention-days: 1
 
   stitch:
-    name: Stitch Chunks
-    needs: render
+    name: Stitch chunks
+    needs: [prepare, render]
     runs-on: ubuntu-latest
     steps:
       - name: Install ffmpeg
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: Download all chunks
-        uses: actions/download-artifact@v4
+      - name: Download chunks
+        uses: actions/download-artifact@v8
         with:
           path: /tmp/chunks
           pattern: chunk-*
-          merge-multiple: false
+          merge-multiple: true
 
-      - name: List downloaded files
+      - name: Stitch video
+        env:
+          EXPECTED_CHUNKS: ${{ needs.prepare.outputs.count }}
         run: |
-          find /tmp/chunks -name "*.mp4" | sort
+          set -euo pipefail
+          mapfile -t files < <(find /tmp/chunks -maxdepth 1 -name 'chunk_*.mp4' | sort -V)
+          echo "Found ${#files[@]} chunk(s), expected ${EXPECTED_CHUNKS}"
+          printf '%s\n' "${files[@]}"
 
-      - name: Create concat file
-        run: |
-          cd /tmp/chunks
-          for f in chunk-*/animation_chunk_*.mp4; do
-            echo "file '$f'" >> concat.txt
+          if [ "${#files[@]}" -ne "${EXPECTED_CHUNKS}" ]; then
+            echo "::error::Expected ${EXPECTED_CHUNKS} chunks but found ${#files[@]}"
+            exit 1
+          fi
+
+          : > /tmp/concat.txt
+          for f in "${files[@]}"; do
+            echo "file '$f'" >> /tmp/concat.txt
           done
-          cat concat.txt
 
-      - name: Stitch video with ffmpeg
-        run: |
-          cd /tmp/chunks
-          ffmpeg -f concat -safe 0 -i concat.txt -c copy /tmp/final_animation.mp4
+          # Re-encode so chunk boundaries are clean (copy can leave timestamp gaps).
+          ffmpeg -y -f concat -safe 0 -i /tmp/concat.txt \
+            -c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p \
+            -r "$FPS" -movflags +faststart /tmp/final_animation.mp4
+
+          ffprobe -v error -show_entries format=duration,size -of default=noprint_wrappers=1 \
+            /tmp/final_animation.mp4
 
       - name: Upload final video
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: final-animation
           path: /tmp/final_animation.mp4
+          if-no-files-found: error
           retention-days: 7
